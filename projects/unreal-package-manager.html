@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Unreal Package Manager case study | Jack Caycedo</title>
+  <meta name="description" content="How I built Unreal Package Manager, a C++ editor plugin that brings npm-style dependency resolution, lockfiles and transactional installs to Unreal Engine projects.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+
+  <header class="sitebar">
+    <div class="wrap">
+      <a class="home" href="../index.html">Jack Caycedo</a>
+      <nav aria-label="Site">
+        <a href="../index.html#projects">Projects</a>
+        <a href="viewport-manager.html">Viewport Manager</a>
+        <a href="https://github.com/jackcayc924">GitHub</a>
+        <a href="mailto:jackcayc924@gmail.com">Email</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="content">
+    <div class="wrap study-head">
+      <h1>Unreal Package Manager</h1>
+      <p class="standfirst">
+        An Unreal Engine 5.7 editor plugin that manages plugin dependencies the way npm does for JavaScript:
+        declare what a project needs, resolve it against version constraints, and pin the result in a lockfile so
+        every machine on a team installs the same thing.
+      </p>
+      <dl class="facts">
+        <dt>Role</dt>
+        <dd>Sole developer</dd>
+        <dt>Built with</dt>
+        <dd>C++, Unreal Engine 5.7, Slate for the editor window, Unreal's HTTP and JSON modules, Git, Automation Spec for tests</dd>
+        <dt>Size</dt>
+        <dd>About 33,000 lines, mostly in a core module (21,000, including tests) and a UI module (11,700); more than 200 automated test cases</dd>
+        <dt>Status</dt>
+        <dd>Version 1.0.1 released on GitHub</dd>
+        <dt>Links</dt>
+        <dd><a href="https://github.com/jackcayc924/UnrealPackageManager">Source on GitHub</a></dd>
+      </dl>
+    </div>
+
+    <article class="wrap study">
+
+      <section aria-labelledby="problem">
+        <h2 id="problem">The problem</h2>
+        <p>
+          Unreal plugins are usually shared by copying folders between projects. Nothing records which version a
+          project is using, there's no way for one plugin to declare that it needs another, and teammates' copies
+          drift apart until a build breaks on one machine and not another.
+        </p>
+        <p>
+          Unreal Package Manager adds two files to a project. <code>manifest.json</code> lists dependencies as
+          semantic-version ranges (<code>^1.0.0</code>, <code>~2.1.0</code>), Git URLs with a tag, branch or commit, or
+          local paths. A lockfile records exactly what was installed. Packages can come from local folders, Git
+          repositories, <code>.tgz</code> archives or any npm-compatible registry such as Verdaccio, with registries
+          chosen per package scope.
+        </p>
+        <p>
+          It's non-trivial for the same reasons any package manager is: dependencies have dependencies, two packages
+          can ask for incompatible versions of a third, dependency graphs can contain cycles, and an install that
+          fails halfway must not leave a project half-modified. Unreal adds one more constraint: a project can only load
+          one copy of a plugin, so the resolver has to find a single version of each package that every dependent accepts.
+        </p>
+        <h3>What I built and what I used</h3>
+        <p>
+          All of the code is mine. It uses Unreal Engine's own modules (Slate, HTTP, JSON) and shells out to Git and
+          UnrealBuildTool; no third-party libraries are bundled.
+        </p>
+      </section>
+
+      <section aria-labelledby="architecture">
+        <h2 id="architecture">Architecture</h2>
+        <p>
+          Most of the code is in two modules: <code>PackageManagerCore</code>, which has no UI (manifest parsing, version
+          constraints, resolution, package sources, installs, lockfiles), and <code>PackageManagerUI</code>, the Slate
+          editor window with Packages, Manifest and Settings tabs. Keeping the core free of UI is what made it testable:
+          the resolver takes its package source through an interface, so tests can hand it an in-memory mock instead
+          of real Git repositories or registries.
+        </p>
+        <figure>
+          <img src="../images/upm-package-details.png" width="1130" height="803" loading="lazy"
+               alt="The Package Manager window. A package named Test Package, version 1.0.0, is selected; the details panel shows compatible engine versions 5.5 to 5.7, its Git URL and the pinned commit hash.">
+          <figcaption>An installed Git package, pinned to a commit and checked against the running engine version.</figcaption>
+        </figure>
+
+        <h3>Resolving dependencies</h3>
+        <p>The resolver walks the dependency graph depth-first. For each package it:</p>
+        <ol class="steps">
+          <li>Marks the package as <em>resolving</em> and pushes it onto the current path.</li>
+          <li>Picks the highest available version that satisfies the requested constraint.</li>
+          <li>Fetches that version's manifest and visits each of its dependencies.</li>
+          <li>Marks the package <em>resolved</em> and appends it to a post-order list, which becomes the install order (dependencies always come before the packages that need them).</li>
+        </ol>
+        <p>
+          If it reaches a package that is still marked <em>resolving</em>, it has found a cycle. Because it keeps the
+          current path, the error names the whole loop, for example
+          <code>Circular dependency detected: com.test.a -&gt; com.test.b -&gt; com.test.a</code>. A package that's
+          reachable by two routes (a "diamond") is already <em>resolved</em> by the second visit, so it isn't mistaken
+          for a cycle; the test suite has a case for exactly that. A depth limit (10 by default) stops runaway chains.
+        </p>
+        <p>
+          When a second package asks for a dependency that's already in the graph, the two constraints are combined
+          with AND. If the version already chosen doesn't satisfy the new constraint, resolution stops with an error that
+          names the package, the chosen version, and both requesters.
+        </p>
+
+        <h3>Installs that can't half-finish</h3>
+        <p>
+          Every install or uninstall runs inside an <code>FInstallTransaction</code>. An install stages files into a
+          temporary directory and only moves them into the project's <code>Plugins</code> folder on
+          <code>Commit()</code>; an uninstall backs the package up before deleting it. If the transaction object goes
+          out of scope without being committed, for example because an error returned early, its destructor rolls
+          everything back. Writing the lockfile uses the same backup-and-restore approach.
+        </p>
+        <figure>
+<pre><code>FInstallTransaction::~FInstallTransaction()
+{
+    if (!bCommitted &amp;&amp; bSuccess)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("Transaction was not committed. Rolling back changes."));
+        Rollback();
+    }
+}</code></pre>
+          <figcaption>RAII rollback, from InstallTransaction.cpp. The class is non-copyable so only one owner can commit or roll back.</figcaption>
+        </figure>
+
+        <h3>Changing the lockfile format without breaking old projects</h3>
+        <p>
+          The lockfile format changed once. Version 2 records, for every package, an integrity string (the Git commit,
+          or a content hash) and the package's own dependencies, and the file carries a hash over its sorted entries so
+          hand edits and drift are detectable. The reader still accepts version 1 files, migrates them on load, and
+          always writes version 2.
+        </p>
+      </section>
+
+      <section aria-labelledby="tradeoffs">
+        <h2 id="tradeoffs">Tradeoffs</h2>
+        <ul>
+          <li>
+            <strong>Flat graph, one version per package.</strong> npm avoids many conflicts by installing nested copies.
+            Unreal can't load two copies of the same plugin, so the resolver produces a flat graph and reports a conflict
+            instead.
+          </li>
+          <li>
+            <strong>Greedy choice, no backtracking.</strong> The resolver commits to the highest version that satisfies the
+            first constraint it sees. That keeps resolution simple and the error messages easy to follow, but it can
+            report a conflict that a different choice would have avoided: if A needs C <code>^1.0.0</code> and B needs C
+            <code>~1.2.0</code>, it may pick C 1.9.0 for A and then reject B, even though C 1.2.x satisfies both.
+          </li>
+          <li>
+            <strong>MD5 for integrity.</strong> The lockfile hash detects accidental changes. It isn't meant to stop
+            deliberate tampering.
+          </li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="verification">
+        <h2 id="verification">Verification</h2>
+        <p>
+          The core module has more than 200 automated test cases in 13 suites, written with Unreal's Automation Spec
+          framework. They cover semantic-version constraints, project and
+          package manifest parsing, lockfile v1/v2 serialization and migration, the dependency graph and resolver,
+          the local, HTTP and scoped registry clients, the Git cache, the installer, and end-to-end resolution
+          across mixed Git and local sources.
+        </p>
+        <figure>
+<pre><code>It("should detect simple A->B->A cycle", [this]()
+{
+    MockSource-&gt;AddPackage(TEXT("com.test.a"), TEXT("1.0.0"), { {TEXT("com.test.b"), TEXT("^1.0.0")} });
+    MockSource-&gt;AddPackage(TEXT("com.test.b"), TEXT("1.0.0"), { {TEXT("com.test.a"), TEXT("^1.0.0")} });
+
+    FProjectManifest ProjectManifest;
+    ProjectManifest.Name = TEXT("com.test.project");
+    ProjectManifest.Dependencies.Add(TEXT("com.test.a"), TEXT("^1.0.0"));
+
+    FDependencyResolver Resolver(MockSource.ToSharedRef());
+    FResolutionResult Result = Resolver.Resolve(ProjectManifest);
+
+    TestFalse(TEXT("Resolution should fail"), Result.bSuccess);
+    <span class="cm">// … and one of the errors must mention "Circular dependency"</span>
+});</code></pre>
+          <figcaption>A resolver test using an in-memory package source. From <a href="https://github.com/jackcayc924/UnrealPackageManager/blob/main/Source/PackageManagerCore/Private/Tests/DependencyResolverTests.cpp">DependencyResolverTests.cpp</a>.</figcaption>
+        </figure>
+
+        <h3>An edge case worth guarding: pointers into a growing map</h3>
+        <p>
+          Graph nodes live in a <code>TMap</code>. Visiting a dependency can add new nodes, and adding to a
+          <code>TMap</code> can reallocate its storage, which leaves any <code>FDependencyNode*</code> taken before the
+          recursive call pointing at freed memory. The resolver therefore never holds a node pointer across a recursive
+          call: it looks the node up again after each child is resolved and on the failure paths.
+        </p>
+      </section>
+
+      <section aria-labelledby="next">
+        <h2 id="next">Limitations and what I'd do next</h2>
+        <ul>
+          <li><strong>Backtracking resolution.</strong> Retrying earlier choices when a later constraint conflicts would remove the false conflicts described above.</li>
+          <li><strong>Fab listing.</strong> It's released on GitHub; the Fab listing is still pending.</li>
+          <li><strong>Windows only.</strong> It targets Win64 and builds with Visual Studio 2022.</li>
+          <li><strong>A stronger integrity hash.</strong> Switching from MD5 to SHA-256 would make the lockfile hash useful for verifying downloads, not only detecting edits.</li>
+        </ul>
+      </section>
+
+      <p class="next-study">
+        Also see: <a href="viewport-manager.html">Viewport Manager</a>, freeform multi-viewport layouts for Unreal Engine.
+      </p>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <span><a href="../index.html">Jack Caycedo</a></span>
+      <span><a href="mailto:jackcayc924@gmail.com">Email</a> &nbsp; <a href="https://github.com/jackcayc924">GitHub</a></span>
+    </div>
+  </footer>
+</body>
+</html>

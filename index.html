@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jack Caycedo | C++ and Unreal Engine developer</title>
+  <meta name="description" content="Jack Caycedo, Computer Science student at Sacramento State. C++ and Unreal Engine tools developer; author of Viewport Manager and Unreal Package Manager.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#projects">Skip to projects</a>
+
+  <header class="hero">
+    <div class="wrap">
+      <div class="rig">
+        <div class="panes">
+
+          <section class="pane pane-main" aria-labelledby="name">
+            <span class="handle c tl" aria-hidden="true"></span>
+            <span class="handle c tr" aria-hidden="true"></span>
+            <span class="handle c bl" aria-hidden="true"></span>
+            <span class="handle c br" aria-hidden="true"></span>
+            <span class="handle mt" aria-hidden="true"></span>
+            <span class="handle mb" aria-hidden="true"></span>
+            <span class="handle ml" aria-hidden="true"></span>
+            <span class="handle mr" aria-hidden="true"></span>
+            <span class="pane-tag" aria-hidden="true">LP0<span class="coords">   (0, 0)   60 × 100</span></span>
+
+            <h1 id="name">Jack Caycedo</h1>
+            <p class="lead">
+              I write C++ tools and engine-side code for Unreal Engine. My plugin
+              <a href="projects/viewport-manager.html">Viewport Manager</a> lets one game window show up to
+              32 independent camera views in any layout, and it's published on Epic's Fab marketplace.
+            </p>
+            <p class="sub">
+              Computer Science student at Sacramento State, graduating Fall 2026. I'm looking for
+              systems engineering and Unreal Engine software roles.
+            </p>
+            <ul class="contact-row">
+              <li><a href="mailto:jackcayc924@gmail.com">jackcayc924@gmail.com</a></li>
+              <li><a href="https://github.com/jackcayc924">github.com/jackcayc924</a></li>
+            </ul>
+          </section>
+
+          <div class="pane pane-shot">
+            <span class="pane-tag" aria-hidden="true">LP1<span class="coords">   (60, 0)   40 × 55</span></span>
+            <img src="images/vm-six-viewports.jpg" width="1400" height="714"
+                 alt="One Unreal Engine game window split into six viewports, each showing a different camera view of a material showcase scene.">
+          </div>
+
+          <div class="pane pane-facts">
+            <span class="pane-tag" aria-hidden="true">LP2<span class="coords">   (60, 55)   40 × 45</span></span>
+            <dl>
+              <div>
+                <dt>Shipped</dt>
+                <dd>Viewport Manager 1.1 on Fab; Unreal Package Manager 1.0 on GitHub</dd>
+              </div>
+              <div>
+                <dt>Works in</dt>
+                <dd>C++, Unreal Engine 5 (gameplay framework, Slate, UMG, Enhanced Input), C# and Unity</dd>
+              </div>
+            </dl>
+          </div>
+
+        </div>
+      </div>
+      <p class="hero-caption">
+        This header is laid out the way my Layout Designer shows a layout: each block is a pane with its
+        local-player index, origin and size in percent of the screen. The screenshot is a real six-pane layout.
+      </p>
+    </div>
+  </header>
+
+  <main>
+    <section class="section" id="projects" aria-labelledby="projects-title">
+      <div class="wrap">
+        <h2 id="projects-title">Projects</h2>
+
+        <article class="project">
+          <div>
+            <h3><a href="projects/viewport-manager.html">Viewport Manager</a></h3>
+            <p class="kind">Unreal Engine 5.7 plugin, published on Fab</p>
+            <p>
+              Unreal's split-screen stops at four players in a few fixed arrangements. Viewport Manager replaces
+              that with layouts defined as data: each pane is a rectangle in normalized screen space with its own
+              camera, HUD and input settings, and layouts can be swapped while the game runs.
+            </p>
+            <p>
+              I wrote all of it: a runtime module that takes over the engine's game viewport client, gives each pane
+              a local player and camera pawn, and sends mouse and keyboard input to whichever pane is under the
+              cursor; and an editor module with a drag-to-resize Layout Designer and a setup wizard.
+            </p>
+            <p class="stack">C++, Unreal gameplay framework, Slate, UMG, Enhanced Input. About 9,700 lines across a runtime and an editor module.</p>
+            <ul class="links">
+              <li><a class="button primary" href="projects/viewport-manager.html">Read the case study</a></li>
+              <li><a class="button" href="https://github.com/jackcayc924/ViewportManager">Source on GitHub</a></li>
+              <li><a class="button" href="https://www.fab.com/listings/5f860e1e-b4f5-4c08-8a72-ffb0baf05263">Fab listing</a></li>
+            </ul>
+          </div>
+          <figure>
+            <img src="images/vm-layout-designer.png" width="1193" height="870" loading="lazy"
+                 alt="The Viewport Layout Designer editor window showing a three-by-two grid of panes labeled LP0 to LP5, with the pane settings panel on the right.">
+            <figcaption>The Layout Designer, an editor tool I built in Slate. Drag a pane to move it, drag an edge to resize, hold Ctrl to snap.</figcaption>
+          </figure>
+        </article>
+
+        <article class="project">
+          <div>
+            <h3><a href="projects/unreal-package-manager.html">Unreal Package Manager</a></h3>
+            <p class="kind">Unreal Engine 5.7 editor plugin, v1.0.1 on GitHub</p>
+            <p>
+              npm-style dependency management for Unreal projects. A project lists the plugins it needs in a
+              manifest, with semantic-version ranges, Git refs or local paths; the package manager resolves them,
+              installs them, and pins the result in a lockfile so every machine on a team gets the same versions.
+            </p>
+            <p>
+              The core module has a depth-first dependency resolver with cycle detection and conflict reporting,
+              installs that roll back if anything fails partway, and more than 200 automated tests written with
+              Unreal's Automation Spec framework.
+            </p>
+            <p class="stack">C++, Slate, Unreal HTTP and JSON modules, Git. Separate core and UI modules.</p>
+            <ul class="links">
+              <li><a class="button primary" href="projects/unreal-package-manager.html">Read the case study</a></li>
+              <li><a class="button" href="https://github.com/jackcayc924/UnrealPackageManager">Source on GitHub</a></li>
+            </ul>
+          </div>
+          <figure>
+            <img src="images/upm-package-details.png" width="1130" height="803" loading="lazy"
+                 alt="The Package Manager editor window showing an installed Git package with its version, compatible engine versions, Git URL and pinned commit hash.">
+            <figcaption>A package installed from Git, pinned to a commit and checked against the engine version.</figcaption>
+          </figure>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="background" aria-labelledby="background-title">
+      <div class="wrap">
+        <h2 id="background-title">Background</h2>
+        <dl class="background">
+          <dt>Education</dt>
+          <dd>B.S. Computer Science, California State University, Sacramento. Graduating Fall 2026.</dd>
+          <dt>Languages</dt>
+          <dd>C++, C#</dd>
+          <dt>Engine and tools</dt>
+          <dd>Unreal Engine 5: gameplay framework, Slate editor UI, UMG, Enhanced Input, Automation Spec tests. Unity with Mirror networking. Git, Visual Studio 2022.</dd>
+          <dt>Looking for</dt>
+          <dd>Systems engineering and Unreal Engine software roles, especially engine, tools and runtime work.</dd>
+        </dl>
+      </div>
+    </section>
+
+    <section class="section" id="contact" aria-labelledby="contact-title">
+      <div class="wrap">
+        <h2 id="contact-title">Contact</h2>
+        <p>Email is the fastest way to reach me: <a href="mailto:jackcayc924@gmail.com">jackcayc924@gmail.com</a>.
+          All of the code on this site is public on <a href="https://github.com/jackcayc924">GitHub</a>.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <span>Jack Caycedo, Sacramento, California</span>
+      <span><a href="mailto:jackcayc924@gmail.com">Email</a> &nbsp; <a href="https://github.com/jackcayc924">GitHub</a></span>
+    </div>
+  </footer>
+</body>
+</html>

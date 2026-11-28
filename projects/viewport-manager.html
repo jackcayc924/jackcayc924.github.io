@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Viewport Manager case study | Jack Caycedo</title>
+  <meta name="description" content="How I built Viewport Manager, an Unreal Engine 5.7 C++ plugin for freeform multi-viewport layouts: architecture, input routing, design tradeoffs, the UE 5.7 input bug, and what I'd change next.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+
+  <header class="sitebar">
+    <div class="wrap">
+      <a class="home" href="../index.html">Jack Caycedo</a>
+      <nav aria-label="Site">
+        <a href="../index.html#projects">Projects</a>
+        <a href="unreal-package-manager.html">Unreal Package Manager</a>
+        <a href="https://github.com/jackcayc924">GitHub</a>
+        <a href="mailto:jackcayc924@gmail.com">Email</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="content">
+    <div class="wrap study-head">
+      <h1>Viewport Manager</h1>
+      <p class="standfirst">
+        An Unreal Engine 5.7 plugin that lets one game window show up to 32 independent viewports in any
+        arrangement, each with its own camera, HUD and input. I designed and wrote all of it and published it
+        on Epic's Fab marketplace.
+      </p>
+      <dl class="facts">
+        <dt>Role</dt>
+        <dd>Sole developer: design, C++ implementation, editor tools, documentation and the Fab release</dd>
+        <dt>Built with</dt>
+        <dd>C++, Unreal's gameplay framework (game viewport client, local players, controllers, pawns), Slate for editor UI, UMG for in-game HUDs, Enhanced Input</dd>
+        <dt>Size</dt>
+        <dd>About 5,100 lines in the runtime module and 4,600 in the editor module; 21 commits between November 2025 and January 2026</dd>
+        <dt>Status</dt>
+        <dd>Version 1.1.0, listed on Fab. Source is public under a free-to-use license.</dd>
+        <dt>Links</dt>
+        <dd><a href="https://github.com/jackcayc924/ViewportManager">Source on GitHub</a>, <a href="https://www.fab.com/listings/5f860e1e-b4f5-4c08-8a72-ffb0baf05263">Fab listing</a></dd>
+      </dl>
+    </div>
+
+    <article class="wrap study">
+
+      <figure>
+        <img src="../images/vm-six-viewports.jpg" width="1400" height="714"
+             alt="One Unreal Engine game window divided into a three-by-two grid of six viewports, each showing a different camera angle of a material showcase scene.">
+        <figcaption>Six panes in one game window. Each pane is a separate local player with its own camera pawn.</figcaption>
+      </figure>
+
+      <section aria-labelledby="problem">
+        <h2 id="problem">The problem</h2>
+        <p>
+          Unreal's split-screen exists for couch multiplayer. It chooses from a handful of fixed arrangements
+          (two players side by side, four in a grid) and the engine caps local players at four. That works for a
+          racing game. It doesn't work for tools and simulations that need a large main view with smaller camera
+          feeds beside it, six security-camera views, or a 3D view next to a panel of UI.
+        </p>
+        <p>
+          Viewport Manager replaces the fixed arrangements with layouts you define as data. A pane is a rectangle
+          in normalized screen coordinates plus the camera, HUD and input settings for that view. The setup wizard
+          raises the engine's limit from 4 to 32 local players, and layouts can be switched while the game is running.
+        </p>
+        <p>
+          What makes it more than a resizing exercise: in Unreal, every pane is a separate local player with its own
+          PlayerController, pawn and HUD, and the engine assumes each of those players has its own gamepad. Here one
+          mouse and keyboard drive every pane. So the plugin has to decide which player each input event belongs to,
+          keep each pane's UI inside its own rectangle, and keep cameras where the layout put them when the layout changes.
+        </p>
+        <h3>What I built and what I used</h3>
+        <p>
+          Every line in the repository is mine. It is built on Unreal Engine's own classes
+          (<code>UGameViewportClient</code>, <code>ULocalPlayer</code>, <code>APlayerController</code>,
+          <code>USpringArmComponent</code>) and depends on Epic's Enhanced Input plugin. No third-party code is included.
+        </p>
+      </section>
+
+      <section aria-labelledby="architecture">
+        <h2 id="architecture">Architecture</h2>
+        <p>
+          A layout is a data asset, <code>UVMSplitLayoutAsset</code>, holding an array of panes. A game-instance
+          subsystem loads the project's default layout when a game world starts and exposes runtime calls such as
+          <code>SetPaneRect</code> and <code>ApplyLayout</code>. The class that does the work is
+          <code>UVMGameViewportClient</code>, a subclass of the engine's game viewport client that a project switches
+          to with one line in <code>DefaultEngine.ini</code>.
+        </p>
+
+        <figure class="diagram" aria-labelledby="arch-caption">
+          <svg viewBox="0 0 760 350" role="img" aria-labelledby="arch-title arch-desc">
+            <title id="arch-title">Viewport Manager runtime architecture</title>
+            <desc id="arch-desc">The layout asset feeds the subsystem, which calls the custom game viewport client. The client's ApplyLayout runs LayoutPlayers, SpawnAndPossessPawns and SetupViewportHUDs. Mouse and keyboard events go through InputKey or InputAxis, are hit-tested with FindPaneAtScreenPosition, and are forwarded to that pane's PlayerController.</desc>
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+
+            <rect class="box" x="20" y="24" width="230" height="66" rx="4"/>
+            <text class="t-code" x="34" y="47">UVMSplitLayoutAsset</text>
+            <text class="t" x="34" y="65">Panes: normalized rect, camera,</text>
+            <text class="t" x="34" y="80">HUD class, input flags</text>
+
+            <rect class="box" x="290" y="24" width="200" height="66" rx="4"/>
+            <text class="t-code" x="304" y="47">UVMSplitSubsystem</text>
+            <text class="t" x="304" y="65">Loads the default layout;</text>
+            <text class="t" x="304" y="80">runtime pane edits</text>
+
+            <rect class="box key" x="530" y="24" width="210" height="66" rx="4"/>
+            <text class="t-code" x="544" y="47">UVMGameViewportClient</text>
+            <text class="t" x="544" y="65">Replaces the engine's client</text>
+            <text class="t" x="544" y="80">via DefaultEngine.ini</text>
+
+            <path class="wire" d="M250,57 H286" marker-end="url(#arrow)"/>
+            <path class="wire" d="M490,57 H526" marker-end="url(#arrow)"/>
+
+            <path class="wire" d="M635,90 V146" marker-end="url(#arrow)"/>
+            <path class="wire" d="M635,120 H135 V146" marker-end="url(#arrow)"/>
+            <path class="wire" d="M380,120 V146" marker-end="url(#arrow)"/>
+
+            <rect class="box" x="20" y="150" width="230" height="66" rx="4"/>
+            <text class="t-code" x="34" y="173">LayoutPlayers()</text>
+            <text class="t" x="34" y="191">Sets each LocalPlayer's Origin</text>
+            <text class="t" x="34" y="206">and Size from its pane</text>
+
+            <rect class="box" x="275" y="150" width="210" height="66" rx="4"/>
+            <text class="t-code" x="289" y="173">SpawnAndPossessPawns()</text>
+            <text class="t" x="289" y="191">Reuses or respawns one</text>
+            <text class="t" x="289" y="206">camera pawn per pane</text>
+
+            <rect class="box" x="530" y="150" width="210" height="66" rx="4"/>
+            <text class="t-code" x="544" y="173">SetupViewportHUDs()</text>
+            <text class="t" x="544" y="191">Anchors each HUD to its</text>
+            <text class="t" x="544" y="206">pane's rect, clipped</text>
+
+            <text class="t-label" x="20" y="258">Input path, for every mouse or keyboard event</text>
+
+            <rect class="box" x="20" y="270" width="220" height="66" rx="4"/>
+            <text class="t-code" x="34" y="293">InputKey() / InputAxis()</text>
+            <text class="t" x="34" y="311">Gamepad events go to the</text>
+            <text class="t" x="34" y="326">engine's default handling</text>
+
+            <rect class="box" x="268" y="270" width="238" height="66" rx="4"/>
+            <text class="t-code" x="282" y="293">FindPaneAtScreenPosition()</text>
+            <text class="t" x="282" y="311">Cursor ÷ viewport size,</text>
+            <text class="t" x="282" y="326">then hit-test the pane rects</text>
+
+            <rect class="box key" x="534" y="270" width="206" height="66" rx="4"/>
+            <text class="t-code" x="548" y="293">PC-&gt;InputKey(Args)</text>
+            <text class="t" x="548" y="311">Viewport and ControllerId</text>
+            <text class="t" x="548" y="326">set to the pane's player</text>
+
+            <path class="wire" d="M240,303 H264" marker-end="url(#arrow)"/>
+            <path class="wire" d="M506,303 H530" marker-end="url(#arrow)"/>
+          </svg>
+          <figcaption id="arch-caption">Runtime module. The top two rows are what happens when a layout is applied; the bottom row is what happens to each input event.</figcaption>
+        </figure>
+
+        <p>Applying a layout always runs the same steps, in this order:</p>
+        <ol class="steps">
+          <li>Read the panes. Negative or duplicate local-player indices are skipped with a warning, and UI-only panes skip player setup entirely.</li>
+          <li><code>EnsureLocalPlayersExist()</code> creates any local players the layout needs that don't exist yet.</li>
+          <li><code>SpawnAndPossessPawns()</code> gives each pane a camera pawn. If the pane's controller already has a pawn of the right class, it's kept, so switching layouts doesn't reset cameras that didn't change.</li>
+          <li>Each pane's cursor visibility and input mode are set from its camera settings.</li>
+          <li><code>SetupViewportHUDs()</code> places each pane's HUD widget on one shared root canvas.</li>
+          <li><code>LayoutPlayers()</code> writes the rectangles into the engine. Players that aren't in the new layout get a size of zero, which hides them without destroying them.</li>
+        </ol>
+
+        <figure>
+<pre><code>void UVMGameViewportClient::LayoutPlayers()
+{
+    if (!CurrentLayoutAsset || PlayerRects.Num() == 0)
+    {
+        Super::LayoutPlayers();
+        return;
+    }
+    <span class="cm">// …</span>
+    for (const auto&amp; PlayerRectPair : PlayerRects)
+    {
+        const int32 LocalPlayerIndex = PlayerRectPair.Key;
+        const FVMSplitRect&amp; Rect = PlayerRectPair.Value;
+
+        if (ULocalPlayer* LocalPlayer = LocalGameInstance-&gt;GetLocalPlayerByIndex(LocalPlayerIndex))
+        {
+            <span class="hl">LocalPlayer-&gt;Origin = FVector2D(Rect.Origin01.X, Rect.Origin01.Y);</span>
+            <span class="hl">LocalPlayer-&gt;Size = FVector2D(Rect.Size01.X, Rect.Size01.Y);</span>
+        }
+    }
+    <span class="cm">// … then every local player not in PlayerRects gets Size = (0, 0)</span>
+}</code></pre>
+          <figcaption>The override that replaces the engine's fixed split-screen tables. Trimmed from <a href="https://github.com/jackcayc924/ViewportManager/blob/main/Source/ViewportManager/Private/VMGameViewportClient.cpp">VMGameViewportClient.cpp</a>; lines marked … are omitted.</figcaption>
+        </figure>
+      </section>
+
+      <section aria-labelledby="decisions">
+        <h2 id="decisions">Design decisions and tradeoffs</h2>
+
+        <h3>Normalized coordinates everywhere</h3>
+        <p>
+          A pane's rectangle is stored as an origin and size from 0 to 1. That's the same unit
+          <code>ULocalPlayer::Origin</code> and <code>Size</code> use, and the same unit UMG anchors use. Because of
+          that, a layout works at any window size, and each pane's HUD can be placed by setting its anchors to the
+          pane's edges (minimum = origin, maximum = origin + size) with zero offsets. The HUD then follows its pane when
+          the window is resized without any per-frame code. HUDs are clipped to their bounds, so one pane's UI can't
+          draw over its neighbor.
+        </p>
+
+        <h3>Input goes to the pane under the cursor</h3>
+        <p>
+          Unreal normally sends mouse and keyboard input to a single player. I override <code>InputKey</code> and
+          <code>InputAxis</code>: for every event that isn't from a gamepad, the cursor position is divided by the
+          viewport size, hit-tested against the pane rectangles, and the event is forwarded to that pane's
+          PlayerController with <code>Viewport</code> and <code>ControllerId</code> rewritten to match. Gamepad
+          events fall through to the engine's normal handling. Panes can opt out with
+          <code>bReceivesKeyboardMouse</code>, which is useful for display-only views.
+        </p>
+        <p>
+          I chose hover routing so you can orbit or pan a pane without clicking it first. The cost is that the
+          keyboard follows the mouse as well, which leads to one of the limitations listed at the end of this page.
+          Click-to-focus still exists for tracking which pane is "active" and for per-pane cursor visibility.
+        </p>
+        <figure>
+<pre><code>bool UVMGameViewportClient::InputKey(const FInputKeyEventArgs&amp; EventArgs)
+{
+    if (!EventArgs.IsGamepad())
+    {
+        FVector2D MousePos;
+        if (GetMousePosition(MousePos))
+        {
+            const FIntPoint VPSize = Viewport-&gt;GetSizeXY();
+            const FVector2D N = FVector2D(MousePos.X / VPSize.X, MousePos.Y / VPSize.Y);
+            const int32 TargetLP = FindPaneAtScreenPosition(N);
+            <span class="cm">// … skip panes with bReceivesKeyboardMouse == false, handle click-to-focus</span>
+                    if (APlayerController* PC = LP-&gt;GetPlayerController(GetWorld()))
+                    {
+                        FInputKeyEventArgs ModifiedArgs = EventArgs;
+                        ModifiedArgs.Viewport = Viewport;
+                        <span class="hl">ModifiedArgs.ControllerId = LP-&gt;GetControllerId();</span>
+                        return PC-&gt;InputKey(ModifiedArgs);
+                    }
+            <span class="cm">// …</span>
+        }
+        return false;
+    }
+    return Super::InputKey(EventArgs);
+}</code></pre>
+          <figcaption>Hover-based input routing. Trimmed from VMGameViewportClient.cpp; <code>InputAxis</code> uses the same routing.</figcaption>
+        </figure>
+
+        <h3>Removing a setting that couldn't work (v1.1.0)</h3>
+        <p>
+          Version 1.0 had a <code>Depth</code> property on every pane, plus Bring to Front and Send to Back commands in
+          the Layout Designer. It never did anything useful, and it couldn't: every local player's view is drawn in the
+          same frame into its own rectangle, and nothing in that path honors a per-pane z-order. Keeping a setting that
+          does nothing is worse than not having it, so I removed it along with the editor commands.
+        </p>
+        <p>
+          In its place I added something that does work for overlay UI: <code>bUIOnly</code> panes. A UI-only pane
+          has no local player, pawn or 3D view. It's a HUD widget anchored to a rectangle, so it can sit on top of
+          other viewports. Edit conditions hide the camera settings when <code>bUIOnly</code> is on, so the details
+          panel only shows options that apply. Since this removed a public property, I bumped the minor version.
+        </p>
+
+        <h3>Runtime and editor code in separate modules</h3>
+        <p>
+          The Layout Designer, the Quick Start Wizard and the input-setup tool live in an editor-only module, so a
+          packaged game ships only the runtime module. Preparing the Fab release for UE 5.7 also meant removing a
+          dependency on the deprecated <code>EditorStyle</code> module and moving UObject pointers to
+          <code>TObjectPtr</code>.
+        </p>
+      </section>
+
+      <section aria-labelledby="verification">
+        <h2 id="verification">Verification and debugging</h2>
+
+        <h3>The hardest part: placing and aiming each pane's camera</h3>
+        <p>
+          The part that took me longest wasn't a crash. It was getting each pane's camera to start exactly where the
+          layout says and stay controllable afterward. I had to learn how Unreal splits "where the camera is" between
+          a pawn and its controller. The orbit camera hangs off a spring arm that follows the controller's control
+          rotation, not the pawn's own rotation:
+        </p>
+        <figure>
+<pre><code>SpringArm-&gt;bUsePawnControlRotation = true;   <span class="cm">// arm follows the controller</span>
+Camera-&gt;bUsePawnControlRotation = false;     <span class="cm">// camera rides the arm</span></code></pre>
+          <figcaption>From the orbit camera pawn's constructor in <a href="https://github.com/jackcayc924/ViewportManager/blob/main/Source/ViewportManager/Private/VMCameraPawn.cpp">VMCameraPawn.cpp</a>.</figcaption>
+        </figure>
+        <p>
+          So spawning a pawn with the right transform isn't enough: the view still comes up pointing the default way,
+          because the controller's rotation wins. The spawn code sets the control rotation from the pane's saved
+          transform both before and after <code>Possess()</code>, so possession can't leave the camera facing the
+          wrong direction. The same transform is stored as the pawn's starting position, which is what Reset Camera
+          returns to. Orbiting clamps pitch to ±89° so the arm can't flip over the top of the focus point.
+        </p>
+        <figure>
+<pre><code>ActivePawn = GetWorld()-&gt;SpawnActor&lt;APawn&gt;(DesiredPawnClass, SpawnTransform);
+<span class="cm">// …</span>
+if (Pane.bUseCustomCameraTransform)
+{
+    PC-&gt;SetControlRotation(SpawnTransform.GetRotation().Rotator());
+}
+
+PC-&gt;Possess(ActivePawn);
+
+if (Pane.bUseCustomCameraTransform)
+{
+    PC-&gt;SetControlRotation(SpawnTransform.GetRotation().Rotator());
+}</code></pre>
+          <figcaption>From <code>SpawnAndPossessPawns()</code> in VMGameViewportClient.cpp.</figcaption>
+        </figure>
+        <p>
+          The other half was the Layout Designer, which meant learning Slate, Unreal's editor UI framework, well enough
+          to make panes draggable and resizable. Each mouse move computes the new rectangle from the rectangle at the
+          start of the drag plus the total mouse movement (divided by the canvas size to get 0–1 units), instead of
+          adding a small change every frame, so panes don't drift. Dragging a left or top edge moves the origin while
+          the opposite edge stays fixed, panes can't shrink below 5% of the screen or leave it. Holding Ctrl snaps the
+          edges you're dragging (and only those) to the screen edge or a neighboring pane's edge when one is within 8%
+          of the screen.
+        </p>
+        <figure>
+<pre><code>case EResizeHandle::Left:
+    NewRect.Origin01.X = FMath::Clamp(DragStartPaneRect.Origin01.X + NormalizedDelta.X,
+        0.f, DragStartPaneRect.Origin01.X + DragStartPaneRect.Size01.X - 0.05f);
+    NewRect.Size01.X = DragStartPaneRect.Origin01.X + DragStartPaneRect.Size01.X - NewRect.Origin01.X;
+    break;</code></pre>
+          <figcaption>Left-edge resize: the right edge (origin + size) stays where it was. From SVMLayoutDesignerWidget.cpp, line breaks added.</figcaption>
+        </figure>
+        <figure>
+          <img src="../images/vm-layout-designer.png" width="1193" height="870" loading="lazy"
+               alt="The Viewport Layout Designer showing six panes labeled LP0 to LP5 with origin and size values, a selected pane with blue resize handles, and a settings panel including a Depth field.">
+          <figcaption>The Layout Designer in version 1.0. The <code>Depth</code> field in the settings panel is the property I later removed.</figcaption>
+        </figure>
+
+        <h3>A real bug: panes 2 through 6 stopped responding after the UE 5.7 upgrade</h3>
+        <p>
+          When I moved the plugin from UE 5.5 to 5.7 for the Fab release, a six-pane test layout loaded correctly, but
+          only the first pane responded to the mouse. Panes 2 through 6 ignored orbit and pan.
+        </p>
+        <p>
+          Two things had changed in the engine. <code>InputAxis</code> now takes a single
+          <code>FInputKeyEventArgs</code> instead of a list of loose parameters, and under Enhanced Input, mouse movement
+          arrives as key events instead of going through the old axis path. My 5.5 code forwarded mouse movement by
+          calling the deprecated <code>PlayerController::InputAxis</code> with the deprecation warning suppressed. In
+          5.7 that path no longer reached anything, so forwarded mouse movement was silently dropped.
+        </p>
+        <p>
+          The fix was to update the override to the new signature and send axis events through
+          <code>PlayerController::InputKey</code>, the same path button presses use, after rewriting
+          <code>Viewport</code> and <code>ControllerId</code> for the target pane. I retested with the same six-pane
+          layout, and every pane orbited, panned and zoomed on its own. The lesson I took from it: a suppressed
+          deprecation warning is a bug scheduled for the next engine upgrade.
+        </p>
+        <figure>
+<pre><code><span class="del">-bool UVMGameViewportClient::InputAxis(FViewport* InViewport, FInputDeviceId InputDevice, FKey Key, float Delta, float DeltaTime, int32 NumSamples, bool bGamepad)</span>
+<span class="add">+bool UVMGameViewportClient::InputAxis(const FInputKeyEventArgs&amp; EventArgs)</span>
+<span class="cm"> …</span>
+<span class="del">-    PRAGMA_DISABLE_DEPRECATION_WARNINGS</span>
+<span class="del">-    return PC-&gt;InputAxis(Key, Delta, DeltaTime, NumSamples, bGamepad);</span>
+<span class="del">-    PRAGMA_ENABLE_DEPRECATION_WARNINGS</span>
+<span class="add">+    FInputKeyEventArgs ModifiedArgs = EventArgs;</span>
+<span class="add">+    ModifiedArgs.Viewport = Viewport;</span>
+<span class="add">+    ModifiedArgs.ControllerId = LP-&gt;GetControllerId();</span>
+<span class="add">+    return PC-&gt;InputKey(ModifiedArgs);</span></code></pre>
+          <figcaption>Part of commit <a href="https://github.com/jackcayc924/ViewportManager/commit/1803be003d75dafaf1c2322efabcc7e167f555ef">1803be0</a>, "Fix: Multi-viewport input routing for UE 5.7 Enhanced Input".</figcaption>
+        </figure>
+
+        <h3>How I check that a layout is correct</h3>
+        <ul>
+          <li>Every edit to a layout asset in the editor runs <code>ValidateLayout()</code>, which warns about negative or duplicate player indices, rectangles outside the 0–1 range or past the screen edge, and Custom camera mode with no pawn class.</li>
+          <li>The Quick Start Wizard checks a project's configuration (viewport client class, game instance, game mode, input mappings and the 32-player limit) and fixes anything missing with one click.</li>
+          <li>The plugin logs to its own category: every layout it applies, every pawn it spawns or replaces, and the anchors of every HUD it places, which is how I traced most problems.</li>
+          <li>I test layouts by running them in the editor, including the six-pane grid shown above and layouts that mix a 3D pane with UI-only panes.</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="next">
+        <h2 id="next">Limitations and what I'd do next</h2>
+        <ul>
+          <li>
+            <strong>Overlapping panes.</strong> <code>FindPaneAtScreenPosition()</code> returns the first pane that
+            contains the cursor, in layout order. In a picture-in-picture layout, where the full-screen pane is
+            declared first, the main pane takes input meant for the small inset. Hit-testing in reverse order, or
+            giving panes an explicit input priority, would fix it.
+          </li>
+          <li>
+            <strong>Keys can get stuck between panes.</strong> Because keyboard events follow the cursor, a key pressed
+            over one pane and released over another sends the release to the wrong controller, so the first pane still
+            thinks the key is held. The fix is to remember which player received each pressed key and send its release
+            there.
+          </li>
+          <li>
+            <strong>No automated tests yet.</strong> Hit-testing, layout validation and the designer's drag math are
+            plain functions of rectangles and would be easy to cover with Unreal's Automation Spec framework, which I
+            used for more than 200 tests in <a href="unreal-package-manager.html">Unreal Package Manager</a>.
+          </li>
+          <li>
+            <strong>Windows only.</strong> The plugin descriptor allows Mac and Linux, but I've only built and tested it
+            on Windows with Visual Studio 2022.
+          </li>
+        </ul>
+      </section>
+
+      <p class="next-study">
+        Next: <a href="unreal-package-manager.html">Unreal Package Manager</a>, npm-style dependency management for Unreal projects.
+      </p>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <span><a href="../index.html">Jack Caycedo</a></span>
+      <span><a href="mailto:jackcayc924@gmail.com">Email</a> &nbsp; <a href="https://github.com/jackcayc924">GitHub</a></span>
+    </div>
+  </footer>
+</body>
+</html>
